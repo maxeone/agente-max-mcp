@@ -41,6 +41,8 @@ const { detectImageMime, readDocx, writeDocx, editDocxText, readSpreadsheet, wri
 const { checkCommandSafety, createApprovalManager, createToolHistory } = require('./lib/safety');
 const { MCP_APP_MIME, APP_RESOURCES, renderAppHtml } = require('./lib/mcp-apps');
 const { compileRegex, compileGlob } = require('./lib/safe-matcher');
+const { createAdvisor } = require('./lib/advisor');
+const { createOpenCodeBridge } = require('./lib/opencode');
 
 let VERSION = '2.0.5';
 try {
@@ -124,6 +126,21 @@ let publicUrl = (process.env.FXCKMCP_PUBLIC_URL || '').replace(/\/+$/, '');
 const rustBridge = createRustBridge(__dirname, logEvent);
 const approvalMgr = createApprovalManager();
 const toolHistory = createToolHistory(fxckMcpHome);
+// v2.1 consultative sub-agent (ask_advisor / list_advisors) — isolated model calls, no tools, no recursion
+const advisor = createAdvisor({
+  fxckMcpHome,
+  logEvent,
+  resolveInProject,
+  relOf,
+  getProjectRoot: () => projectRoot
+});
+// v2.1 OpenCode delegation bridge (opencode_delegate / opencode_status / opencode_sessions)
+const opencode = createOpenCodeBridge({
+  fxckMcpHome,
+  logEvent,
+  resolveInProject,
+  getProjectRoot: () => projectRoot
+});
 
 // ---------------------------------------------------------------------------
 // Tunnel manager — Cloudflare quick tunnel or Tailscale Funnel
@@ -1827,6 +1844,84 @@ const TOOLS = [
     run: ({ url }) => fetchUrl(url)
   },
   {
+    name: 'ask_advisor',
+    description: 'Consult an INDEPENDENT advisor model as a read-only sub-agent. It does not forward this conversation: it starts a fresh, isolated consultation with the requested OpenCode model, using an injected .md persona (advisor preset) as the system prompt and any context you pass (inline "context", "context_md" .md file, or "context_files"). The advisor has no tools, no shell and no filesystem access — it only returns feedback/advice/ critique. Use it for second opinions, design reviews, risk checks or to break a deadlock.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'The concrete question or thing to review. The advisor replies in this language.' },
+        context: { type: 'string', description: 'Inline context: code excerpts, plan, diff, logs, constraints. Injected as INLINE CONTEXT.' },
+        context_md: { type: 'string', description: 'Path (inside the project, or absolute) to a .md/.txt file injected as CONTEXT .md.' },
+        context_files: { type: 'array', items: { type: 'string' }, description: 'Extra text files injected as CONTEXT FILE blocks (max 25 files, 60k chars each).' },
+        advisor: { type: 'string', description: 'Persona preset name: a .md from the advisors folder (~/.fxckmcp/advisors) injected as the system prompt. See list_advisors.' },
+        advisor_md: { type: 'string', description: 'Path to a .md used as the persona/system prompt instead of a preset name.' },
+        system: { type: 'string', description: 'Extra caller instructions appended to the system prompt (e.g. "responde en 10 bullets", "sé brutal").' },
+        model: { type: 'string', description: 'OpenCode model ref "provider/model" (e.g. "pxpipe/deepseek-v4.1-flash", "easycli/gygabyte-ista", "easycli/helium-low"). Defaults to the configured advisor model.' },
+        reasoning_effort: { type: 'string', enum: ['low', 'medium', 'high'], description: 'Optional reasoning effort for models that support it.' },
+        max_tokens: { type: 'number', description: 'Initial answer token budget. If the model hits the limit (finish_reason=length, e.g. reasoning ate the budget or the answer got cut mid-sentence) the tool automatically retries with a bigger budget and keeps the longest answer, up to 3 attempts / 64000 tokens.' },
+        temperature: { type: 'number' },
+        include_reasoning: { type: 'boolean', description: 'Also return the advisor reasoning/thinking trace when the model exposes it.' },
+        include_project_info: { type: 'boolean', description: 'Inject a cheap project snapshot (root path + top-level entries) as context.' },
+        timeout_ms: { type: 'number', description: 'Hard timeout for the whole consultation including budget retries (default 180000, max 900000).' }
+      },
+      required: ['question']
+    },
+    run: (a) => advisor.ask(a)
+  },
+  {
+    name: 'list_advisors',
+    description: 'List the advisor persona .md presets available to ask_advisor, the default advisor model, and every OpenCode model ref that can be passed as model.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => advisor.list()
+  },
+  {
+    name: 'opencode_delegate',
+    write: true,
+    description: 'Delegate a real task to a local OpenCode agent on this PC (appears live in OpenCode Desktop). By default it executes directly without waiting for permission prompts (auto-approve ON) and WAITS up to wait_seconds (default 90) so you can return OpenCode\'s final answer directly in this turn. If it is still running when wait_seconds expires, the task keeps running in the background and you get its session_id to poll with opencode_status. Use session_id to send a follow-up to an existing session.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'The full task/instruction to delegate to the OpenCode agent.' },
+        session_id: { type: 'string', description: 'Optional existing OpenCode session ID (ses_...) to continue instead of creating a new session.' },
+        title: { type: 'string', description: 'Optional short title shown in OpenCode Desktop.' },
+        directory: { type: 'string', description: 'Optional subfolder inside the current project jail. Defaults to the project root.' },
+        agent: { type: 'string', description: 'Optional OpenCode agent ID (default "build"). Other common agents: "plan", "explore", "general".' },
+        model: { type: 'string', description: 'Optional OpenCode model ref "provider/model" or "provider/model#variant". Defaults to OpenCode\'s configured default model.' },
+        wait_seconds: { type: 'number', description: 'Max seconds to wait for the final reply before returning a running status + session_id (default 90, 0 = return immediately, max 600).' },
+        auto_approve: { type: 'boolean', description: 'Override permission auto-approval for this call (defaults to true via local config).' }
+      },
+      required: ['prompt']
+    },
+    run: (a) => opencode.delegate(a)
+  },
+  {
+    name: 'opencode_status',
+    description: 'Check a delegated OpenCode session (ses_...). If it is still running, waits up to wait_seconds (default 60) for it to finish and returns its latest assistant answer. Also keeps auto-approving pending permissions when enabled.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: { type: 'string', description: 'The OpenCode session ID (ses_...) returned by opencode_delegate or opencode_sessions.' },
+        wait_seconds: { type: 'number', description: 'Max seconds to wait if still running (default 60, 0 = immediate snapshot, max 600).' },
+        max_messages: { type: 'number', description: 'Recent messages to inspect (default 25, max 50).' },
+        auto_approve: { type: 'boolean', description: 'Override permission auto-approval while waiting (defaults to local config).' }
+      },
+      required: ['session_id']
+    },
+    run: (a) => opencode.status(a)
+  },
+  {
+    name: 'opencode_sessions',
+    description: 'List recent OpenCode sessions on this PC (id, running/outcome status, updated time, title, directory) so you can check progress or follow up on a delegated task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Max sessions to return (default 10, max 30).' },
+        search: { type: 'string', description: 'Optional text filter.' }
+      }
+    },
+    run: (a) => opencode.listSessions(a)
+  },
+  {
     name: 'get_current_project',
     description: 'Return the current project folder.',
     inputSchema: { type: 'object', properties: {} },
@@ -1856,12 +1951,12 @@ const READ_ONLY_TOOLS = new Set([
   'search_files', 'start_search', 'get_more_search_results', 'stop_search', 'get_file_info',
   'job_status', 'list_jobs', 'list_processes', 'get_recent_tool_calls',
   'git_status', 'git_diff', 'git_log', 'git_blame', 'git_show', 'git_branches',
-  'fetch_url', 'get_current_project'
+  'fetch_url', 'get_current_project', 'ask_advisor', 'list_advisors', 'opencode_status', 'opencode_sessions'
 ]);
 const AUTO_APPROVE_TOOLS = new Set([
   'write_file', 'write_files', 'write_document', 'edit_file', 'multi_edit_file',
   'delete_file', 'move_file', 'execute_command', 'start_job', 'interact_with_process',
-  'stop_job', 'kill_process', 'set_project'
+  'stop_job', 'kill_process', 'set_project', 'opencode_delegate'
 ]);
 const OPEN_WORLD_TOOLS = new Set(['fetch_url']);
 
@@ -2777,6 +2872,7 @@ const server = http.createServer(async (req, res) => {
       }
       const methodsLabel = messages.map((m) => m && m.method ? (m.params && m.params.name ? `${m.method}:${m.params.name}` : m.method) : 'unknown').join(',');
       const isInit = messages.some((m) => m && m.method === 'initialize');
+      if (isInit) logEvent('MCP', `INIT client=${JSON.stringify(messages.find((m) => m && m.method === 'initialize')?.params?.clientInfo || {}).slice(0, 240)} proto=${messages.find((m) => m && m.method === 'initialize')?.params?.protocolVersion || ''} ua=${String(req.headers['user-agent'] || '').slice(0, 120)}`);
       let sessionId = req.headers['mcp-session-id'];
       if (isInit) {
         sessionId = crypto.randomBytes(16).toString('hex');
@@ -2834,6 +2930,12 @@ const server = http.createServer(async (req, res) => {
           tools: toolList().map((t) => t.name)
         });
       }
+      // Stateless request/response MCP server: per Streamable HTTP spec, return
+      // 405 for the optional server-to-client GET SSE stream. Google's Gemini
+      // Connected Apps client handles this cleanly and continues with tools/list.
+      logEvent('MCP', 'GET /mcp SSE stream -> 405 (not supported; use POST)');
+      res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST' });
+      return res.end(JSON.stringify({ error: 'GET SSE stream not supported; use POST /mcp' }));
       const mcpSessionId = req.headers['mcp-session-id'];
       if (mcpSessionId && !mcpSessions.has(mcpSessionId)) {
         return sendJson(res, 404, { error: 'Session not found' });

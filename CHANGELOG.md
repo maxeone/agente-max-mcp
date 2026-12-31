@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased] — OpenCode Gemini MCP
+
+### Added
+- **`ask_advisor` + `list_advisors` tools (`lib/advisor.js`, `server.js`):** a consultation-only sub-agent. It does **not** forward the caller's conversation: it parses the OpenCode provider catalog (`~/.config/opencode/opencode.jsonc`, JSONC-aware, mtime-cached) and issues one isolated `POST /chat/completions` to the requested model (`model: "provider/model"`, default `pxpipe/deepseek-v4.1-flash`, overridable via `FXCKMCP_ADVISOR_MODEL` or `config.json → advisorModel`).
+- **Injected `.md` personas:** any `.md` in `~/.fxckmcp/advisors/` (optional front-matter: `name`, `description`, `model`) is injected as the advisor system prompt via `advisor: "<preset>"` (or `advisor_md: <path>`). Ships with `critico`, `arquitecto`, and `revisor`.
+- **Context injection via MCP:** `context` (inline), `context_md` (a `.md` path), `context_files[]`, and `include_project_info` (cheap root+top-level snapshot). All paths go through the folder jail.
+- **Guardrails:** read-only by construction (no tools/shell/filesystem), no recursion into the calling session, caps on context (150k chars), answer (120k), timeout (default 180s, max 900s) and concurrency (default 3).
+- **Token-budget self-healing:** whenever a call ends with `finish_reason=length` — a reasoning model that burned the whole `max_tokens` thinking (empty text) or an answer cut mid-sentence — `ask_advisor` retries with a larger budget (×8 when empty, ×2.5 when cut, up to 3 attempts / 64000 tokens, inside the same `timeout_ms`) and returns the longest answer; if it is still cut, the header is flagged `⚠ ANSWER TRUNCATED at the token limit — raise max_tokens`.
+- **`list_advisors`:** lists persona presets, the resolved default model, all usable OpenCode model refs, and the current timeout/concurrency limits.
+- **`opencode_delegate`, `opencode_status`, `opencode_sessions` (`lib/opencode.js`, `server.js`):** delegation bridge to the local OpenCode v2 background service via `opencode api` (no generic `--enable-shell` required; sessions appear live in OpenCode Desktop). Supports folder-jail scoping, follow-ups via `session_id`, configurable `opencodeAutoApprove` (default `true`), `opencodeWaitSeconds` (default `90`), `opencodeDefaultAgent`, and `opencodeDefaultModel` in `~/.fxckmcp/config.json`.
+
+---
+
 ## [2.0.5] — 2026-12-25
 
 Security hardening, reliability fixes, ReDoS-proof pure-JS fallback matchers, and Android/Termux support ([#7](https://github.com/zackruce/fxckmcp/pull/7), [#8](https://github.com/zackruce/fxckmcp/pull/8)) with zero new npm dependencies and zero Rust core protocol changes.

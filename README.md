@@ -383,6 +383,11 @@ See **[`SECURITY.md`](SECURITY.md)** for full details and vulnerability reportin
 | | `kill_process` | Terminate an OS process by PID (blocks PID 1 and FxckMcp itself; requires Shell ON) |
 | **Web & Context** | `fetch_url` | Fetch public `https://` docs/APIs/images (SSRF-hardened, 25s total deadline) |
 | | `get_recent_tool_calls` | Query local rotating `~/.fxckmcp/history.jsonl` for cross-chat context recovery |
+| **Advisor** | `ask_advisor` | Consult an independent model as a **read-only sub-agent**: a fresh, isolated call to an OpenCode model (`model: "provider/model"`) whose system prompt is an injected persona `.md` (`advisor` preset in `~/.fxckmcp/advisors`) plus any `context` / `context_md` / `context_files`. No tools, no shell, no filesystem, no forwarding of the caller's conversation. |
+| | `list_advisors` | List the persona `.md` presets, the default advisor model, and every OpenCode model ref usable as `model` |
+| **OpenCode** | `opencode_delegate` | Delegate a real task to a local OpenCode v2 agent (visible live in OpenCode Desktop) without enabling generic shell access. Auto-approves permissions by default and waits up to `wait_seconds` (default 90) to return the answer inline; keeps running and returns `session_id` if still busy. Supports follow-ups via `session_id`. |
+| | `opencode_status` | Poll/wait for a delegated OpenCode session (`ses_...`) and return its latest answer |
+| | `opencode_sessions` | List recent OpenCode sessions on this PC |
 | **Workspace** | `get_current_project` | Return the active project folder |
 | | `set_project` | Switch active folder (hidden & blocked while Folder Jail is active) |
 

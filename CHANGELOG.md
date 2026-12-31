@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased] — OpenCode Gemini MCP
+## [Unreleased] — Agente Max MCP
 
 ### Added
 - **`ask_advisor` + `list_advisors` tools (`lib/advisor.js`, `server.js`):** a consultation-only sub-agent. It does **not** forward the caller's conversation: it parses the OpenCode provider catalog (`~/.config/opencode/opencode.jsonc`, JSONC-aware, mtime-cached) and issues one isolated `POST /chat/completions` to the requested model (`model: "provider/model"`, default `pxpipe/deepseek-v4.1-flash`, overridable via `FXCKMCP_ADVISOR_MODEL` or `config.json → advisorModel`).

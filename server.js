@@ -1877,7 +1877,7 @@ const TOOLS = [
   {
     name: 'opencode_delegate',
     write: true,
-    description: 'Delegate a real task to a local OpenCode agent on this PC (appears live in OpenCode Desktop). By default it executes directly without waiting for permission prompts (auto-approve ON) and WAITS up to wait_seconds (default 90) so you can return OpenCode\'s final answer directly in this turn. If it is still running when wait_seconds expires, the task keeps running in the background and you get its session_id to poll with opencode_status. Use session_id to send a follow-up to an existing session.',
+    description: 'Delegate a real task to a local OpenCode agent on this PC (appears live in OpenCode Desktop). By default it executes directly without waiting for permission prompts (auto-approve ON) and WAITS up to wait_seconds (default 45, capped at 55 so web AI clients never hit their ~60s MCP timeout). If it is still running when wait_seconds expires, the task keeps running in the background and you get its session_id — call opencode_status immediately to keep waiting for the final reply. Use session_id to send a follow-up to an existing session.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1887,7 +1887,7 @@ const TOOLS = [
         directory: { type: 'string', description: 'Optional subfolder inside the current project jail. Defaults to the project root.' },
         agent: { type: 'string', description: 'Optional OpenCode agent ID (default "build"). Other common agents: "plan", "explore", "general".' },
         model: { type: 'string', description: 'Optional OpenCode model ref "provider/model" or "provider/model#variant". Defaults to OpenCode\'s configured default model.' },
-        wait_seconds: { type: 'number', description: 'Max seconds to wait for the final reply before returning a running status + session_id (default 90, 0 = return immediately, max 600).' },
+        wait_seconds: { type: 'number', description: 'Max seconds to wait for the final reply before returning a running status + session_id (default 45, 0 = return immediately, max 55 to stay below 60s web MCP timeouts).' },
         auto_approve: { type: 'boolean', description: 'Override permission auto-approval for this call (defaults to true via local config).' }
       },
       required: ['prompt']
@@ -1896,12 +1896,12 @@ const TOOLS = [
   },
   {
     name: 'opencode_status',
-    description: 'Check a delegated OpenCode session (ses_...). If it is still running, waits up to wait_seconds (default 60) for it to finish and returns its latest assistant answer. Also keeps auto-approving pending permissions when enabled.',
+    description: 'Check a delegated OpenCode session (ses_...). If it is still running, waits up to wait_seconds (default 45, max 55) for it to finish and returns its latest assistant answer. Repeat until status is no longer "running". Also keeps auto-approving pending permissions when enabled.',
     inputSchema: {
       type: 'object',
       properties: {
         session_id: { type: 'string', description: 'The OpenCode session ID (ses_...) returned by opencode_delegate or opencode_sessions.' },
-        wait_seconds: { type: 'number', description: 'Max seconds to wait if still running (default 60, 0 = immediate snapshot, max 600).' },
+        wait_seconds: { type: 'number', description: 'Max seconds to wait if still running (default 45, 0 = immediate snapshot, max 55).' },
         max_messages: { type: 'number', description: 'Recent messages to inspect (default 25, max 50).' },
         auto_approve: { type: 'boolean', description: 'Override permission auto-approval while waiting (defaults to local config).' }
       },

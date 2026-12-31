@@ -2033,7 +2033,7 @@ async function handleRpc(msg) {
       return reply({
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'FxckMcp', version: VERSION }
+        serverInfo: { name: 'AgenteMaxMCP', title: 'Agente Max MCP', version: VERSION }
       });
     case 'notifications/initialized':
       return null;
